@@ -8,11 +8,12 @@ import { App } from './App.jsx';
 import { AuthScreen, BlockedScreen, NameScreen, Splash } from './Auth.jsx';
 import { createCloud } from './cloud.js';
 import * as fb from './fb.js';
-import { configured, logOut, setName, userCollection, watchProfile, watchUser } from './fb.js';
+import { authReady, cachedProfile, configured, lastSession, logOut, setName, userCollection, watchProfile, watchUser } from './fb.js';
 import { setScope } from './store.js';
 
 function Root() {
-  const [user, setUser] = useState(undefined); // undefined — ще не відомо, null — не ввійшов
+  const [user, setUser] = useState(undefined); // undefined — сервер входу ще не відповів, null — не ввійшов
+  const [last] = useState(lastSession); // хто був тут минулого разу: його калькулятор показуємо, не чекаючи сервера
   const [profile, setProfile] = useState(null);
   const [login, setLogin] = useState(false); // показати екран входу поверх калькулятора
 
@@ -30,12 +31,20 @@ function Root() {
     return watchProfile(user, setProfile);
   }, [user?.uid]);
 
+  // Чий калькулятор на екрані: підтвердженого користувача, а поки сервер мовчить — того, хто був тут минулого разу
+  // (undefined — ще не знаємо, null — без акаунта). Ключ <App> той самий, тож коли вхід підтвердиться,
+  // екран не перемальовується і введене не губиться.
+  const who = user === undefined ? last : user;
+  const uid = who?.uid || null;
+  const cached = useMemo(() => (uid ? cachedProfile(uid) : null), [uid]);
+
   const backend = useMemo(() => {
-    if (!user) return null;
-    setScope(user.uid); // памʼять телефона — окрема для кожного акаунта
+    if (!uid) return null;
+    setScope(uid); // памʼять телефона — окрема для кожного акаунта
     return {
       provider: 'norma',
-      connect: () => Promise.resolve({ mode: 'cloud', cloud: createCloud(userCollection(user.uid)) }),
+      // на сервер ідемо, коли вхід підтверджено; калькулятор тим часом уже працює з копією на телефоні
+      connect: () => authReady().then((u) => (u?.uid === uid ? { mode: 'cloud', cloud: createCloud(userCollection(uid)) } : { mode: 'local' })),
       signOut: logOut,
       team: {
         loadTeam: fb.loadTeam,
@@ -46,10 +55,10 @@ function Root() {
         removeAdmin: fb.removeAdmin,
       },
     };
-  }, [user?.uid]);
+  }, [uid]);
 
-  if (user === undefined) return <Splash />;
-  if (!user) {
+  if (who === undefined) return <Splash />;
+  if (who === null) {
     setScope(null); // без акаунта — спільна памʼять телефона
     return (
       <>
@@ -58,17 +67,20 @@ function Root() {
       </>
     );
   }
-  if (!profile) return <Splash />;
-  if (profile.blocked) return <BlockedScreen email={user.email} onSignOut={logOut} />;
-  if (profile.loaded && !profile.name) return <NameScreen onSave={(n) => setName(user, n)} onSignOut={logOut} />;
+  // Вхід ще не підтверджено: показуємо калькулятор лише знайомому акаунту без блокування, решта чекає на сервер
+  if (!user && !(cached && !cached.blocked)) return <Splash />;
+  const p = profile || cached;
+  if (!p) return <Splash />;
+  if (p.blocked) return <BlockedScreen email={user?.email || p.email} onSignOut={logOut} />;
+  if (p.loaded && !p.name) return <NameScreen onSave={(n) => setName(user, n)} onSignOut={logOut} />;
   const account = {
-    uid: user.uid,
-    name: profile.name,
-    email: profile.email || user.email,
-    isAdmin: profile.isAdmin,
-    rename: (n) => setName(user, n),
+    uid,
+    name: p.name,
+    email: p.email || user?.email || last?.email || '',
+    isAdmin: p.isAdmin,
+    rename: (n) => authReady().then((u) => setName(u, n)),
   };
-  return <App key={user.uid} backend={{ ...backend, account }} />;
+  return <App key={uid} backend={{ ...backend, account }} />;
 }
 
 if (configured) render(<Root />, document.getElementById('app'));

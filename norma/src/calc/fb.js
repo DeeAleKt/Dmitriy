@@ -27,8 +27,8 @@ import {
   connectFirestoreEmulator,
   deleteDoc,
   doc,
-  getDoc,
-  getDocs,
+  getDocFromServer,
+  getDocsFromServer,
   initializeFirestore,
   limit,
   memoryLocalCache,
@@ -74,20 +74,56 @@ if (configured) {
 
 // ---------- Вхід ----------
 
-export const watchUser = (cb) => onAuthStateChanged(auth, cb);
+const SESSION_KEY = 'norma.v2.session';
+
+/**
+ * Хто був на цьому телефоні минулого разу: { uid, email } — акаунт, null — без акаунта, undefined — ще не знаємо.
+ * Бібліотека входу, перш ніж назвати користувача, питає сервер (секунда-дві на мобільному інтернеті,
+ * на слабкому звʼязку й довше) — з цим записом калькулятор відкривається одразу з копії на телефоні,
+ * а сервер підтверджує вхід уже у фоні.
+ */
+export const lastSession = () => {
+  const s = configured ? store(SESSION_KEY) : null;
+  if (!s || typeof s !== 'object') return undefined;
+  return s.uid ? s : null;
+};
+
+const forgetSession = () => {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* сховище недоступне */
+  }
+};
+
+export const watchUser = (cb) =>
+  onAuthStateChanged(auth, (u) => {
+    store(SESSION_KEY, { uid: u?.uid || '', email: u?.email || '' });
+    cb(u);
+  });
+
+/** Користувач, якого підтвердив сервер входу (null — не ввійшов). */
+export const authReady = () => auth.authStateReady().then(() => auth.currentUser);
 
 const standalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// Після повернення зі сторінки Google хто ввійшов, скаже лише сервер — тож до його відповіді показуємо заставку,
+// а не калькулятор «без акаунта» (введене в ньому потрапило б не в той акаунт).
+const redirect = (provider) => {
+  forgetSession();
+  return signInWithRedirect(auth, provider);
+};
 
 export async function signInGoogle() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   // Застосунок з головного екрана не вміє спливаючих вікон — переходимо на сторінку Google і назад
-  if (standalone()) return signInWithRedirect(auth, provider);
+  if (standalone()) return redirect(provider);
   try {
     await signInWithPopup(auth, provider);
   } catch (e) {
     if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/web-storage-unsupported'].includes(e?.code))
-      return signInWithRedirect(auth, provider);
+      return redirect(provider);
     throw e;
   }
 }
@@ -172,12 +208,26 @@ export function watchProfile(user, cb) {
     () => emit({ loaded: true }),
   );
   // Адміністратор — той, кому правила дозволяють бачити список працівників (головний або з колекції admins)
-  if (email && user.emailVerified)
-    getDocs(query(collection(db, 'users'), limit(1))).then(
-      () => emit({ isAdmin: true }),
-      (e) => e?.code === 'permission-denied' && emit({ isAdmin: false }),
+  // Питаємо саме сервер: без мережі звичайний запит віддав би порожню відповідь «з кешу» як успіх,
+  // і вкладка «Команда» зʼявилась би у звичайного працівника.
+  let stopped = false;
+  const checkAdmin = () => {
+    if (stopped) return;
+    getDocsFromServer(query(collection(db, 'users'), limit(1))).then(
+      () => stopped || emit({ isAdmin: true }),
+      (e) => {
+        if (stopped) return;
+        if (e?.code === 'permission-denied') emit({ isAdmin: false });
+        else window.addEventListener('online', checkAdmin, { once: true }); // без мережі не дізнатись — спитаємо, коли зʼявиться
+      },
     );
-  return unsub;
+  };
+  if (email && user.emailVerified) checkAdmin();
+  return () => {
+    stopped = true;
+    window.removeEventListener('online', checkAdmin);
+    unsub();
+  };
 }
 
 const dayKey = today; // місцева дата: за UTC до 2–3-ї ночі ще «вчора»
@@ -211,10 +261,10 @@ export function userCollection(uid) {
 
 /** Усі працівники з днями обраного й попереднього місяця та налаштуваннями (для мети місяця). */
 export async function loadTeam(month, prevMonth) {
-  const users = await getDocs(collection(db, 'users'));
+  const users = await getDocsFromServer(collection(db, 'users'));
   return Promise.all(
     users.docs.map(async (u) => {
-      const at = (id) => getDoc(doc(db, 'users', u.id, 'calc', id)).then((s) => s.data() || null, () => null);
+      const at = (id) => getDocFromServer(doc(db, 'users', u.id, 'calc', id)).then((s) => s.data() || null, () => null);
       const [cur, prev, settings] = await Promise.all([at(`m-${month}`), at(`m-${prevMonth}`), at('settings')]);
       const p = u.data();
       return {
@@ -234,7 +284,7 @@ export async function loadTeam(month, prevMonth) {
 
 /** Уся історія одного працівника (лише читання). */
 export async function loadWorker(uid) {
-  const snap = await getDocs(collection(db, 'users', uid, 'calc'));
+  const snap = await getDocsFromServer(collection(db, 'users', uid, 'calc'));
   return fromSnapshot(snap);
 }
 
@@ -242,7 +292,7 @@ export const setBlocked = (uid, blocked, by) =>
   updateDoc(doc(db, 'users', uid), blocked ? { blocked: true, blockedAt: serverTimestamp(), blockedBy: by } : { blocked: false });
 
 export async function listAdmins() {
-  const snap = await getDocs(collection(db, 'admins'));
+  const snap = await getDocsFromServer(collection(db, 'admins'));
   return snap.docs.map((d) => ({ email: d.id, ...d.data() }));
 }
 

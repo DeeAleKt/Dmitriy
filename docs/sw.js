@@ -9,8 +9,8 @@
 //
 // Дані працівника тут не кешуються: їх зберігає сам калькулятор на телефоні й дописує на сервер,
 // щойно звʼязок зʼявиться.
-const CACHE = 'norma-a0927274b3';
-const CORE = ['./', './app.js?v=a0927274b3', './app.css?v=a0927274b3', './config.js?v=a0927274b3', './manifest.webmanifest', './icons/icon.svg'];
+const CACHE = 'norma-1a36a4a3be';
+const CORE = ['./', './app.js?v=1a36a4a3be', './app.css?v=1a36a4a3be', './config.js?v=1a36a4a3be', './manifest.webmanifest', './icons/icon.svg'];
 // без шрифтів застосунок працює (системний шрифт), тому їх відсутність оновлення не зриває
 const EXTRA = ['./fonts/unbounded-cyrillic.woff2', './fonts/unbounded-latin.woff2'];
 const ROOT = new URL('./', self.location).pathname;

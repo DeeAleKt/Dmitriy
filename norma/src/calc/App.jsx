@@ -298,6 +298,7 @@ export function App({ backend }) {
     let unsub = null;
     // попросити браузер не витирати памʼять сайту при нестачі місця
     navigator.storage?.persist?.().catch(() => {});
+    performance.mark?.('norma:ready'); // калькулятор на екрані — для замірів швидкості запуску
     if (!backend.connect) return;
     backend.connect().then(({ mode, cloud: c }) => {
       if (!alive) return;
