@@ -11,6 +11,7 @@ import {
   normalizeSettings,
   paceAt,
   periodOf,
+  pickShift,
   sameRecord,
   streak,
   summarize,
@@ -162,43 +163,78 @@ test('періоди і зсув', () => {
 });
 
 test('налаштування: значення за замовчуванням і захист від сміття', () => {
-  const s = normalizeSettings({ v: 5, goal: 'abc', base: -5, shifts: [{ name: 'X', start: '08:00', end: '08:00' }], products: [{ name: 'A', norm: 0 }, { name: 'B', norm: '12,5' }] });
+  const s = normalizeSettings({ v: 6, goal: 'abc', base: -5, shifts: [{ name: 'X', start: '08:00', end: '08:00' }], products: [{ name: 'A', norm: 0 }, { name: 'B', norm: '12,5' }] });
   assert.equal(s.goal, 100);
   assert.equal(s.base, 420);
   assert.equal(s.shifts.length, 0);
   assert.deepEqual(s.products.map((p) => [p.name, p.norm]), [['B', 12.5]]);
   const def = normalizeSettings(null);
-  assert.equal(def.shifts.length, 1);
-  assert.deepEqual([def.shifts[0].start, def.shifts[0].end, def.shifts[0].brk], ['06:30', '19:30', 105]);
+  assert.deepEqual(def.shifts.map((x) => `${x.name} ${x.start}–${x.end} ${x.brk}`), ['1 зміна 06:30–14:30 60', '2 зміна 14:30–22:30 60']);
 });
 
-test('налаштування: старі зміни замінює одна 6:30–19:30 з перервами 1 год 45 хв, нові лишаються як є', () => {
-  const old = [
-    { id: 's1', name: '1 зміна', start: '06:30', end: '14:30', brk: 60 },
-    { id: 's2', name: '2 зміна', start: '14:30', end: '22:30', brk: 60 },
-  ];
-  const s = normalizeSettings({ v: 2, shifts: old, products: [{ name: 'B', norm: 35 }] });
-  assert.equal(s.v, 5);
-  assert.deepEqual(s.shifts.map((x) => `${x.start}–${x.end} ${x.brk}`), ['06:30–19:30 105']);
-  assert.equal(s.products.length, 1);
-  // 3-тя і 4-та версії (6:30–19:30, перерва 1 год чи 1 год 15 хв) теж оновлюються
-  for (const [v, brk] of [[3, 60], [4, 75]]) {
-    const old = normalizeSettings({ v, shifts: [{ id: 's1', name: 'Основна зміна', start: '06:30', end: '19:30', brk }] });
-    assert.equal(old.shifts[0].brk, 105);
+test('налаштування: старий графік замінюють дві зміни по 8 год, нові зміни лишаються як є', () => {
+  // усі попередні версії: чотири старі зміни (2), одна 6:30–19:30 з перервою 1 год / 1:15 / 1:45 (3–5)
+  const one = (brk) => [{ id: 's1', name: 'Основна зміна', start: '06:30', end: '19:30', brk }];
+  for (const [v, shifts] of [[2, [{ id: 's4', name: 'Середня', start: '08:00', end: '17:00', brk: 60 }]], [3, one(60)], [4, one(75)], [5, one(105)]]) {
+    const s = normalizeSettings({ v, shifts, products: [{ name: 'B', norm: 35 }] });
+    assert.equal(s.v, 6);
+    assert.deepEqual(s.shifts.map((x) => `${x.start}–${x.end} ${x.brk}`), ['06:30–14:30 60', '14:30–22:30 60'], `v${v}`);
+    assert.equal(s.products.length, 1); // решта налаштувань — на місці
   }
   // уже нова версія: свої зміни (наприклад, додана нічна) не чіпаємо
-  const mine = [...s.shifts, { id: 'n', name: 'Нічна', start: '19:30', end: '06:30', brk: 60 }];
-  assert.equal(normalizeSettings({ ...s, shifts: mine }).shifts.length, 2);
-  // 13 год − 1 год 45 хв перерв = 11 год 15 хв; норма 22 шт на 7 год → 35,36 шт на зміну;
-  // зроблено 50 → 141,4 % (у майстра ≈142 %; раніше з 11 год 45 хв виходило 135,4 %)
-  const user = computeDay({ start: '06:30', end: '19:30', brk: 105, products: [{ norm: 22, qty: 50 }] }, 420);
-  assert.equal(user.workMin, 675);
-  close(user.lines[0].dayNorm, (22 * 675) / 420);
-  close(user.pct, (50 / ((22 * 675) / 420)) * 100); // 141,4 %
-  close(computeDay({ start: '06:30', end: '19:30', brk: 75, products: [{ norm: 22, qty: 50 }] }, 420).pct, (50 / ((22 * 705) / 420)) * 100); // 135,4 %
-  const c = computeDay({ start: '06:30', end: '19:30', brk: 105, products: [{ norm: 35, qty: 45 }] }, 420);
-  close(c.lines[0].dayNorm, 56.25);
-  close(c.pct, 80);
+  const s = normalizeSettings({});
+  const mine = [...s.shifts, { id: 'n', name: 'Нічна', start: '22:30', end: '06:30', brk: 60 }];
+  assert.equal(normalizeSettings({ ...s, shifts: mine }).shifts.length, 3);
+  // 8 год − 1 год перерви = 7 год — рівно стільки, на скільки задано норму: норма 22 → 22 шт на зміну
+  for (const x of s.shifts) {
+    const c = computeDay({ start: x.start, end: x.end, brk: x.brk, products: [{ norm: 22, qty: 22 }] }, 420);
+    assert.equal(c.workMin, 420);
+    close(c.lines[0].dayNorm, 22);
+    close(c.pct, 100);
+  }
+  // старі дні лишаються зі своїм часом: 13 год − 1 год 45 хв = 11 год 15 хв; норма 22, зроблено 50 → 141,4 %
+  const old = computeDay({ start: '06:30', end: '19:30', brk: 105, products: [{ norm: 22, qty: 50 }] }, 420);
+  assert.equal(old.workMin, 675);
+  close(old.pct, (50 / ((22 * 675) / 420)) * 100);
+});
+
+test('зміна для нового дня: сьогодні — за годинником, інакше як у попередній день', () => {
+  const S = normalizeSettings({}).shifts;
+  const at = (h, m, prevName) => pickShift(S, { now: new Date(2026, 11, 4, h, m), prevName }).name;
+  assert.equal(at(5, 45), '1 зміна'); // за годину до початку
+  assert.equal(at(10, 0), '1 зміна');
+  assert.equal(at(20, 0), '2 зміна');
+  assert.equal(at(23, 30), '2 зміна'); // щойно скінчилась — вносять підсумок
+  // перезмінка: підходять обидві — як учора, інакше та, що триває
+  assert.equal(at(14, 10), '1 зміна');
+  assert.equal(at(14, 10, '2 зміна'), '2 зміна');
+  assert.equal(at(14, 40), '2 зміна');
+  assert.equal(at(14, 40, '1 зміна'), '1 зміна');
+  assert.equal(at(16, 1, '1 зміна'), '2 зміна'); // минуло півтори години — перша вже не підходить
+  // уночі годинник нічого не підказує — як учора, далі перша
+  assert.equal(at(3, 0), '1 зміна');
+  assert.equal(at(3, 0, '2 зміна'), '2 зміна');
+  // минула дата (без годинника)
+  assert.equal(pickShift(S, { prevName: '2 зміна' }).name, '2 зміна');
+  assert.equal(pickShift(S, { prevName: 'Основна зміна' }).name, '1 зміна'); // такої зміни вже немає
+  assert.equal(pickShift([], {}).name, '1 зміна');
+  // одна зміна в налаштуваннях — завжди вона; зміна через північ теж за годинником
+  const night = { id: 'n', name: 'Нічна', start: '22:30', end: '06:30', brk: 60 };
+  assert.equal(pickShift([S[0]], { now: new Date(2026, 11, 4, 20, 0) }).name, '1 зміна');
+  assert.equal(pickShift([...S, night], { now: new Date(2026, 11, 4, 2, 0) }).name, 'Нічна');
+  assert.equal(pickShift([...S, night], { now: new Date(2026, 11, 4, 22, 0), prevName: 'Нічна' }).name, 'Нічна');
+});
+
+test('однакові записи: порядок полів (як повертає сервер) і порожні значення не важать', () => {
+  const mine = { date: '2026-12-04', shiftName: '1 зміна', start: '06:30', end: '14:30', brk: 60, base: 420, products: [{ name: 'A', norm: 22, qty: 5, approx: true }], downtime: [{ reason: 'Інше', min: 15 }], others: [{ kind: 'Прибирання', min: 30 }], savedAt: 1 };
+  // те саме після сервера: ключі за абеткою
+  const server = { base: 420, brk: 60, date: '2026-12-04', downtime: [{ min: 15, reason: 'Інше' }], end: '14:30', others: [{ kind: 'Прибирання', min: 30 }], products: [{ approx: true, name: 'A', norm: 22, qty: 5 }], savedAt: 1, shiftName: '1 зміна', start: '06:30' };
+  assert.equal(sameRecord(mine, server), true);
+  assert.equal(sameRecord(toRecord({ ...mine, products: [{ name: 'A', norm: '22', qty: '5', approx: true }, { name: '', norm: '', qty: '' }] }, 420), server), true); // порожній рядок у чернетці — не зміна
+  assert.equal(sameRecord(mine, { ...server, products: [{ approx: true, name: 'A', norm: 22, qty: 6 }] }), false);
+  assert.equal(sameRecord(mine, { ...server, downtime: [{ min: 20, reason: 'Інше' }] }), false);
+  assert.equal(sameRecord(mine, { ...server, products: [{ name: 'A', norm: 22, qty: 5 }] }), false); // приблизна норма стала точною
+  assert.equal(sameRecord({ ...mine, shiftName: '' }, { ...server, shiftName: undefined }), true);
 });
 
 test('ціль на зміну видно одразу після норми: штуки цілими з запасом', () => {
@@ -438,27 +474,78 @@ test('змінний графік 1/1 і 2/2: робочі дні від пер�
   assert.equal(monthStatus({}, '2026-11', '2026-11-24', 100, one).rest, 4);
 });
 
-test('новий день: зміна з попереднього, а вхід і вихід — за графіком', async () => {
+test('новий день: вироби з попереднього, зміна — за годинником чи як учора, час — за графіком', async () => {
   const { newDraft } = await import('../src/calc/store.js');
-  const night = { id: 'n', name: 'Нічна', start: '19:30', end: '06:30', brk: 60 };
-  const settings = normalizeSettings({ v: 5, shifts: [...normalizeSettings({}).shifts, night] });
-  const prev = { ...rec('2026-10-29', 30), shiftName: 'Нічна', start: '19:40', end: '06:15', brk: 60 };
-  const d = newDraft('2026-10-30', settings, { '2026-10-29': prev });
-  assert.equal(d.shiftName, 'Нічна');
-  assert.equal(d.start, '19:30');
-  assert.equal(d.end, '06:30');
+  const settings = normalizeSettings({});
+  const prev = { ...rec('2026-10-29', 30), shiftName: '2 зміна', start: '14:40', end: '22:15', brk: 60 };
+  // минула дата: зміна як у попередній день, але вхід і вихід — за графіком, а не фактичні вчорашні
+  const d = newDraft('2026-10-30', settings, { '2026-10-29': prev }, new Date(2026, 11, 4, 9, 0));
+  assert.deepEqual([d.shiftName, d.start, d.end, d.brk, d.auto], ['2 зміна', '14:30', '22:30', 60, true]);
   assert.equal(d.products[0].norm, '35');
   assert.equal(d.products[0].qty, '');
-  // зміни з учорашнього дня вже немає (старий графік чи свій час) — основна 6:30–19:30
-  for (const shiftName of ['1 зміна', '']) {
-    const x = newDraft('2026-10-30', settings, { '2026-10-29': { ...prev, shiftName } });
-    assert.deepEqual([x.shiftName, x.start, x.end, x.brk], ['Основна зміна', '06:30', '19:30', 105]);
+  // сьогодні: о 9-й ранку — перша зміна, хоч учора була друга; о 20-й — друга
+  assert.equal(newDraft('2026-10-30', settings, { '2026-10-29': prev }, new Date(2026, 9, 30, 9, 0)).shiftName, '1 зміна');
+  assert.equal(newDraft('2026-10-30', settings, {}, new Date(2026, 9, 30, 20, 0)).shiftName, '2 зміна');
+  // зміни з учорашнього дня вже немає (старий графік чи свій час) — перша зі списку
+  for (const shiftName of ['Основна зміна', '']) {
+    const x = newDraft('2026-10-30', settings, { '2026-10-29': { ...prev, shiftName } }, new Date(2026, 11, 4, 9, 0));
+    assert.deepEqual([x.shiftName, x.start, x.end, x.brk], ['1 зміна', '06:30', '14:30', 60]);
   }
-  // вхід 6:30, вихід 14:15, перерва 1 год → 6 год 45 хв, норма 35 шт → 33,75 шт на день
+  // пішов раніше: вхід 6:30, вихід 14:15, перерва 1 год → 6 год 45 хв, норма 35 шт → 33,75 шт на день
   const c = computeDay({ ...prev, start: '06:30', end: '14:15' }, 420);
   assert.equal(c.shiftMin, 465);
   assert.equal(c.workMin, 405);
   close(c.lines[0].dayNorm, 33.75);
+});
+
+test('нагороди: рахуються з усієї історії, приклад і дивні дні не враховуються', async () => {
+  const { awards } = await import('../src/calc/model.js');
+  const got = (days, goal) => Object.fromEntries(awards(days, goal).map((a) => [a.id, a]));
+  const none = got({});
+  assert.equal(Object.values(none).every((a) => !a.done && a.value === 0), true);
+  // три дні з нормою поспіль, потім день без норми, потім 125 %
+  const days = {};
+  for (const [d, qty] of [['2026-12-01', 35], ['2026-12-02', 36], ['2026-12-03', 35], ['2026-12-04', 20], ['2026-12-07', 43.75]]) days[d] = rec(d, qty);
+  const a = got(days);
+  assert.equal(a.first.done, true);
+  assert.equal(a.norm1.done, true);
+  assert.equal(a.streak3.done, true);
+  assert.deepEqual([a.streak5.done, a.streak5.value, a.streak5.need], [false, 3, 5]);
+  assert.deepEqual([a.p120.done, a.p120.value], [true, 120]);
+  assert.deepEqual([a.norm10.value, a.norm10.need], [4, 10]);
+  assert.equal(a.pcs1000.value, 169); // 35 + 36 + 35 + 20 + 43,75 → 169 цілих
+  assert.equal(a.month.done, false); // у місяці ще немає десяти днів
+  // особиста мета 105 %: день на 100 % уже не «норма»
+  assert.equal(got(days, 105).streak3.done, false);
+  // день із прикладу і неправдоподібний день (понад 250 %) нагород не дають
+  const fake = { '2026-11-02': { ...rec('2026-11-02', 35), sample: true }, '2026-11-03': rec('2026-11-03', 500) };
+  const f = got(fake);
+  assert.equal(f.first.value, 1);
+  assert.equal(f.p120.done, false);
+  // місяць у нормі: десять днів із середнім не нижче мети
+  const month = {};
+  for (let i = 1; i <= 10; i++) month[`2026-10-${String(i).padStart(2, '0')}`] = rec(`2026-10-${String(i).padStart(2, '0')}`, i === 1 ? 30 : 36);
+  const m = got(month);
+  assert.equal(m.month.done, true);
+  assert.equal(m.streak5.done, true);
+  assert.equal(m.streak10.done, false); // перший день був без норми — серія 9
+});
+
+test('день змінився в акаунті: рядки чернетки лишаються ті самі, порожній рядок не зникає', async () => {
+  const { draftFromRecord } = await import('../src/calc/store.js');
+  const record = { date: '2026-12-04', shiftName: '1 зміна', start: '06:30', end: '14:30', brk: 60, products: [{ name: 'A', norm: 22, qty: 10 }, { name: 'Б', norm: 30, qty: 4 }], downtime: [{ reason: 'Інше', min: 15 }], others: [] };
+  const draft = {
+    products: [{ key: 'k1', name: 'A', norm: '22', qty: '8' }, { key: 'new', name: '', norm: '', qty: '' }, { key: 'k2', name: 'Б', norm: '30', qty: '4' }],
+    downtime: [{ key: 'd1', reason: 'Інше', min: 15 }],
+    others: [],
+  };
+  const d = draftFromRecord(record, draft);
+  assert.deepEqual(d.products.map((p) => [p.key, p.name, p.qty]), [['k1', 'A', '10'], ['k2', 'Б', '4'], ['new', '', '']]);
+  assert.equal(d.downtime[0].key, 'd1');
+  // без чернетки — як раніше: нові ключі, а в порожньому дні один порожній рядок
+  const fresh = draftFromRecord({ ...record, products: [] });
+  assert.equal(fresh.products.length, 1);
+  assert.equal(fresh.products[0].norm, '');
 });
 
 test('приблизна норма: зберігається, позначається і уточнюється з перерахунком', async () => {

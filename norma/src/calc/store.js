@@ -1,7 +1,7 @@
 // Памʼять браузера (localStorage): миттєвий кеш і запасне сховище.
 // В акаунті дані лежать на сервері — див. cloud.js; тут лише копія для швидкого запуску й роботи без мережі.
 // Кожен акаунт має власні ключі (norma.v2.u.<id>.*), щоб на спільному телефоні дані різних людей не змішались.
-import { DEFAULT_SETTINGS, DEFAULT_SHIFTS, isBlank, newKey, normalizeSettings, num, SETTINGS_V, shiftLength } from './model.js';
+import { DEFAULT_SETTINGS, isBlank, newKey, normalizeSettings, num, pickShift, SETTINGS_V, shiftLength, toISO } from './model.js';
 
 const LEGACY = 'norma.v2.';
 let prefix = LEGACY;
@@ -62,45 +62,47 @@ export function clearAll() {
 
 const str = (v) => (v === '' || v == null || !(num(v) > 0) ? '' : String(v).replace('.', ','));
 
-/** Рядки чернетки з запису (числа → рядки для полів вводу) */
-export function draftFromRecord(r) {
+/**
+ * Рядки чернетки з запису (числа → рядки для полів вводу).
+ * keep — чернетка, яку зараз бачить людина: її ключі рядків лишаються (поля не перестворюються і не
+ * втрачають фокус), а рядки виробів, яких у записі бути не може (ще без норми), дописуються в кінець.
+ */
+export function draftFromRecord(r, keep = null) {
+  const mine = keep?.products || [];
+  const saved = mine.filter((p) => num(p.norm) > 0); // ці рядки є в записі — у тому ж порядку
+  const spare = mine.filter((p) => !(num(p.norm) > 0));
+  const products = r.products.map((p, i) => ({ key: saved[i]?.key || newKey(), name: p.name || '', norm: str(p.norm), qty: str(p.qty), ...(p.approx ? { approx: true } : {}) }));
   return {
     date: r.date,
     shiftName: r.shiftName || '',
     start: r.start,
     end: r.end,
     brk: r.brk,
-    products: r.products.length
-      ? r.products.map((p) => ({ key: newKey(), name: p.name || '', norm: str(p.norm), qty: str(p.qty), ...(p.approx ? { approx: true } : {}) }))
-      : [{ key: newKey(), name: '', norm: '', qty: '' }],
-    downtime: r.downtime.map((d) => ({ key: newKey(), reason: d.reason, min: d.min })),
-    others: r.others.map((o) => ({ key: newKey(), kind: o.kind, min: o.min })),
+    products: products.length || spare.length ? [...products, ...spare] : [{ key: newKey(), name: '', norm: '', qty: '' }],
+    downtime: r.downtime.map((d, i) => ({ key: keep?.downtime?.[i]?.key || newKey(), reason: d.reason, min: d.min })),
+    others: r.others.map((o, i) => ({ key: keep?.others?.[i]?.key || newKey(), kind: o.kind, min: o.min })),
   };
 }
 
-/** Зміна з налаштувань за назвою, інакше перша (основна). */
-export const mainShift = (settings, name) =>
-  (name && settings.shifts.find((s) => s.name === name)) || settings.shifts[0] || DEFAULT_SHIFTS[0];
-
 /**
- * Нова чернетка на дату: зміна і вироби — як в останній збережений день перед нею
- * (кількості порожні), бо зазвичай роблять те саме. Вхід і вихід — за графіком цієї зміни,
- * а не фактичні вчорашні: їх працівник поправить сам. Якщо такої зміни вже немає
- * (графік змінився або день був «свій час») — основна зміна з налаштувань.
+ * Нова чернетка на дату: вироби — як в останній збережений день перед нею (кількості порожні),
+ * бо зазвичай роблять те саме. Зміна: сьогодні — за годинником (pickShift), для минулих дат — як у
+ * попередній день. Вхід і вихід — за графіком зміни, а не фактичні вчорашні: їх працівник поправить сам.
  */
-export function newDraft(date, settings, days) {
+export function newDraft(date, settings, days, now = new Date()) {
   const prevDate = Object.keys(days)
     .filter((d) => d < date && !days[d].sample)
     .sort()
     .pop();
   const prev = prevDate ? days[prevDate] : null;
-  const shift = mainShift(settings, prev?.shiftName);
+  const shift = pickShift(settings.shifts, { prevName: prev?.shiftName, now: date === toISO(now) ? now : null });
   return {
     date,
     shiftName: shift.name,
     start: shift.start,
     end: shift.end,
     brk: shift.brk,
+    auto: true, // зміну підставив калькулятор; щойно працівник обере сам — прапорець знімається
     products: prev?.products?.length
       ? prev.products.map((p) => ({ key: newKey(), name: p.name || '', norm: str(p.norm), qty: '', ...(p.approx ? { approx: true } : {}) }))
       : [{ key: newKey(), name: '', norm: '', qty: '' }],
@@ -157,7 +159,7 @@ function validDraft(d) {
   );
 }
 
-export function loadAll(todayISO) {
+export function loadAll(todayISO, now = new Date()) {
   let settings = read(K.settings, null);
   let draft = read(K.draft, null);
   let migrated = false;
@@ -173,16 +175,20 @@ export function loadAll(todayISO) {
   settings = normalizeSettings(settings);
   let days = read(K.days, {});
   if (!days || typeof days !== 'object' || Array.isArray(days)) days = {};
-  if (!validDraft(draft)) draft = days[todayISO] ? draftFromRecord(days[todayISO]) : newDraft(todayISO, settings, days);
-  else if (!days[draft.date] && isBlank(draft) && (regraph || !settings.shifts.some((s) => s.name === draft.shiftName))) {
-    // графік змінився, а в порожній чернетці лишились старі час і перерва
-    const s = mainShift(settings);
-    draft = { ...draft, shiftName: s.name, start: s.start, end: s.end, brk: s.brk };
-  } else if (regraph && draft.date === todayISO) {
-    // день уже почали вносити, а в графіку змінилась перерва — сьогоднішній день рахуємо за новою
-    // (лише якщо вхід і вихід — як у графіку; збережеться сам при першому ж записі)
-    const s = mainShift(settings, draft.shiftName);
-    if (s.name === draft.shiftName && s.start === draft.start && s.end === draft.end && num(draft.brk) !== s.brk) draft = { ...draft, brk: s.brk };
+  if (!validDraft(draft)) draft = days[todayISO] ? draftFromRecord(days[todayISO]) : newDraft(todayISO, settings, days, now);
+  else {
+    const known = settings.shifts.some((x) => x.name === draft.shiftName);
+    const fresh = !days[draft.date] && isBlank(draft); // ще нічого не внесено
+    const isToday = draft.date === todayISO;
+    // Зміну в чернетці підставляємо заново, якщо:
+    //  • день порожній, а графік змінився або такої зміни вже немає;
+    //  • день порожній і сьогоднішній, а зміну обирав калькулятор — тоді за годинником (відкрили зранку — 1-ша, після обіду — 2-га);
+    //  • сьогоднішній день уже почали, але за зміною зі старого графіка (одразу після його заміни). Вироби й кількості лишаються.
+    if (fresh ? regraph || !known || (isToday && draft.auto) : regraph && isToday && draft.shiftName && !known) {
+      const prevDate = Object.keys(days).filter((d) => d < draft.date && !days[d].sample).sort().pop();
+      const x = pickShift(settings.shifts, { prevName: days[prevDate]?.shiftName, now: isToday ? now : null });
+      draft = { ...draft, shiftName: x.name, start: x.start, end: x.end, brk: x.brk, auto: true };
+    }
   }
   if (migrated) {
     saveSettings(settings);

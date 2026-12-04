@@ -10,13 +10,16 @@ import { addDays, fmt, fmtMin, fromISO, monthRange, pad, plural, toISO, weekRang
 
 export { parseNum as num, shiftLength, toMinutes };
 
-// З листопада 2026 зміна одна для всіх: 6:30–19:30. Завод рахує 11 год 15 хв роботи, тож перерви —
-// 1 год 45 хв (обід 1 год 15 хв і ще пів години; звірено: норма 22, зроблено 50 → ≈142 % у майстра).
-export const DEFAULT_SHIFTS = [{ id: 's1', name: 'Основна зміна', start: '06:30', end: '19:30', brk: 105 }];
+// З грудня 2026 знову дві зміни по 8 год з перервою 1 год → 7 год роботи, рівно стільки, на скільки
+// задано норму виробу (норма 22 шт → 22 шт на зміну).
+export const DEFAULT_SHIFTS = [
+  { id: 's1', name: '1 зміна', start: '06:30', end: '14:30', brk: 60 },
+  { id: 's2', name: '2 зміна', start: '14:30', end: '22:30', brk: 60 },
+];
 
-// Версія налаштувань: до 3-ї в них лежали старі зміни (1 зміна, 2 зміна…), у 3-й — перерва 1 год,
-// у 4-й — 1 год 15 хв; у старіших за поточну зміни замінює нова.
-export const SETTINGS_V = 5;
+// Версія налаштувань. Графік заводу мінявся: до 3-ї — чотири старі зміни, 3–5 — одна зміна 6:30–19:30
+// (перерва 1 год → 1 год 15 хв → 1 год 45 хв), з 6-ї — дві по 8 год. У старіших за поточну зміни замінює нова.
+export const SETTINGS_V = 6;
 
 export const DEFAULT_DOWN = [
   'Немає матеріалу',
@@ -218,6 +221,26 @@ export function paceAt(day, res, now = new Date()) {
   };
 }
 
+/**
+ * Яку зміну підставити в новий день. Сьогодні — за годинником: та, що триває або ось-ось почнеться
+ * (за годину до початку) чи щойно скінчилась (півтори години після — вносять підсумок). Якщо підходять
+ * дві (перезмінка) — та, що була в попередній день, інакше та, що зараз триває. Для минулих дат і коли
+ * годинник нічого не підказує — зміна попереднього дня, далі перша зі списку.
+ */
+export function pickShift(shifts, { prevName = '', now = null } = {}) {
+  const list = shifts?.length ? shifts : DEFAULT_SHIFTS;
+  const prev = list.find((s) => s.name === prevName);
+  if (now && list.length > 1) {
+    const t = now.getHours() * 60 + now.getMinutes();
+    // хвилин від початку зміни (зміна через північ — теж), у межах доби
+    const since = (s) => (t - toMinutes(s.start) + 1440 + 60) % 1440 - 60;
+    const near = list.filter((s) => since(s) >= -60 && since(s) < shiftLength(s.start, s.end) + 90);
+    if (near.length === 1) return near[0];
+    if (near.length > 1) return near.find((s) => s === prev) || near.find((s) => since(s) >= 0 && since(s) < shiftLength(s.start, s.end)) || near[0];
+  }
+  return prev || list[0];
+}
+
 /** Рівень для кольору: відносно особистої мети. */
 export function level(pct, goal = 100) {
   if (pct >= goal + 15 - 0.05) return 'great';
@@ -245,8 +268,22 @@ export function toRecord(draft, base) {
   };
 }
 
+// Порівняння за змістом, а не за виглядом обʼєкта: сервер повертає поля в іншому порядку (за абеткою),
+// і порівняння «як є» вважало свій же щойно збережений день чужою зміною — чернетку перебудовувало,
+// порожній новий рядок виробу зникав, а поле під пальцем втрачало фокус.
 const core = (r) =>
-  r && JSON.stringify([r.date, r.shiftName, r.start, r.end, r.brk, r.base, r.products, r.downtime, r.others]);
+  r &&
+  JSON.stringify([
+    r.date,
+    r.shiftName || '',
+    r.start,
+    r.end,
+    pos(r.brk),
+    r.base,
+    (r.products || []).map((p) => [String(p.name || ''), pos(p.norm), pos(p.qty), !!p.approx]),
+    (r.downtime || []).map((d) => [String(d.reason || ''), pos(d.min)]),
+    (r.others || []).map((o) => [String(o.kind || ''), pos(o.min)]),
+  ]);
 
 export const sameRecord = (a, b) => core(a) === core(b);
 
@@ -743,6 +780,56 @@ export function makeSample(settings, days, todayISO, count = 45) {
     out[date] = r;
   }
   return out;
+}
+
+// ---------- Нагороди ----------
+
+/**
+ * Нагороди за всю історію (дні з прикладу не рахуються): що вже отримано і скільки лишилось до решти.
+ * Серія — дні з нормою поспіль серед внесених (вихідні її не рвуть), як у статистиці.
+ */
+export function awards(days, goal = 100) {
+  const list = Object.values(days)
+    .filter((r) => r && !r.sample)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let n = 0;
+  let norms = 0;
+  let pieces = 0;
+  let best = 0;
+  let run = 0;
+  let streakBest = 0;
+  const months = new Map(); // місяць → { earned, avail, n }
+  for (const r of list) {
+    const c = computeDay(r, r.base || 420);
+    if (!c.valid || !c.hasInput) continue;
+    n++;
+    pieces += c.pieces;
+    if (!oddDay(c)) best = Math.max(best, c.pct);
+    if (c.pct >= goal - 0.05) {
+      norms++;
+      streakBest = Math.max(streakBest, ++run);
+    } else run = 0;
+    const m = months.get(r.date.slice(0, 7)) || { earned: 0, avail: 0, n: 0 };
+    months.set(r.date.slice(0, 7), { earned: m.earned + c.earned, avail: m.avail + c.avail, n: m.n + 1 });
+  }
+  // місяць у нормі — середнє за місяць не нижче мети, і днів у ньому щонайменше десять
+  const goodMonths = [...months.values()].filter((m) => m.n >= 10 && (m.earned / m.avail) * 100 >= goal - 0.05).length;
+  const norm = goal === 100 ? 'нормою' : `метою ${goal}%`;
+  const a = (id, icon, title, text, value, need, unit = '') => ({ id, icon, title, text, value: Math.min(value, need), need, unit, done: value >= need });
+  return [
+    a('first', '🌱', 'Початок', 'Внести перший день', n, 1),
+    a('norm1', '⭐', 'Є норма!', `Перший день з ${norm}`, norms, 1),
+    a('streak3', '🔥', 'Три поспіль', `3 дні з ${norm} поспіль`, streakBest, 3),
+    a('streak5', '🌈', 'Пʼять поспіль', `5 днів з ${norm} поспіль`, streakBest, 5),
+    a('streak10', '🚀', 'Десять поспіль', `10 днів з ${norm} поспіль`, streakBest, 10),
+    a('p120', '⚡', 'Швидше за норму', 'День на 120% і більше', Math.floor(best), 120, '%'),
+    a('norm10', '🏅', '10 норм', `10 днів з ${norm}`, norms, 10),
+    a('norm50', '🏆', '50 норм', `50 днів з ${norm}`, norms, 50),
+    a('pcs1000', '📦', '1000 виробів', 'Зробити 1000 виробів', Math.floor(pieces), 1000),
+    a('pcs10000', '💎', '10 000 виробів', 'Зробити 10 000 виробів', Math.floor(pieces), 10000),
+    a('month', '👑', 'Місяць у нормі', `Місяць із середнім не нижче мети (від 10 днів)`, goodMonths, 1),
+    a('days100', '🦄', '100 днів', 'Внести 100 днів', n, 100),
+  ];
 }
 
 // ---------- Дрібне ----------

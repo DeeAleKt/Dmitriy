@@ -179,22 +179,32 @@ export function Asker() {
 // ---------- Сповіщення (знизу: зверху в застосунку Claude заважають кнопки) ----------
 
 let setToastFn;
-export function toast(msg, kind = 'ok', icon) {
-  setToastFn?.({ msg, kind, icon, id: Math.random() });
+let toastShown = false;
+const toastQueue = [];
+/**
+ * Сповіщення. Нове замінює попереднє; з after: true — стає в чергу й показується після нього
+ * (напр. нагорода після «Норму виконано!»). emoji — замість іконки.
+ */
+export function toast(msg, kind = 'ok', icon, { after = false, emoji = '' } = {}) {
+  const t = { msg, kind, icon, emoji, id: Math.random() };
+  if (after && toastShown) return void toastQueue.push(t);
+  setToastFn?.(t);
 }
 
 export function Toaster() {
   const [t, setT] = useState(null);
   setToastFn = setT;
+  toastShown = !!t;
+  const next = () => setT(toastQueue.shift() || null);
   useEffect(() => {
     if (!t) return;
-    const h = setTimeout(() => setT(null), t.kind === 'err' ? 4500 : 2600);
+    const h = setTimeout(next, t.kind === 'err' ? 4500 : 2600);
     return () => clearTimeout(h);
   }, [t]);
   if (!t) return null;
   return (
-    <div class={`toast ${t.kind}`} key={t.id} role="status" onClick={() => setT(null)}>
-      <Icon name={t.icon || (t.kind === 'err' ? 'info' : 'check')} size={18} />
+    <div class={`toast ${t.kind}`} key={t.id} role="status" onClick={next}>
+      {t.emoji ? <b class="toast-emoji">{t.emoji}</b> : <Icon name={t.icon || (t.kind === 'err' ? 'info' : 'check')} size={18} />}
       <span>{t.msg}</span>
     </div>
   );
@@ -232,25 +242,40 @@ function useHold(action) {
   const timer = useRef();
   const fn = useRef(action);
   fn.current = action;
+  const down = useRef(false); // палець на кнопці
+  const held = useRef(false); // повтор уже пішов
   const stop = () => clearTimeout(timer.current);
   useEffect(() => stop, []);
   const start = (e) => {
     if (e.button > 0) return;
-    e.preventDefault();
-    fn.current();
+    if (e.pointerType === 'mouse') e.preventDefault();
+    down.current = true;
+    held.current = false;
     let n = 0;
     const tick = () => {
+      held.current = true;
       fn.current();
       n++;
       timer.current = setTimeout(tick, n > 12 ? 45 : 95);
     };
     timer.current = setTimeout(tick, 420);
   };
+  // Крок рахуємо, коли палець відпустили, а не коли торкнулись: інакше прокручування сторінки,
+  // розпочате з кнопки «+» чи «−», непомітно міняло б кількість.
+  const end = () => {
+    stop();
+    if (down.current && !held.current) fn.current();
+    down.current = false;
+  };
+  const cancel = () => {
+    stop();
+    down.current = false;
+  };
   return {
     onPointerDown: start,
-    onPointerUp: stop,
-    onPointerLeave: stop,
-    onPointerCancel: stop,
+    onPointerUp: end,
+    onPointerLeave: cancel,
+    onPointerCancel: cancel,
     onContextMenu: (e) => e.preventDefault(),
     // клавіатура: Enter/Пробіл дають click із detail = 0
     onClick: (e) => e.detail === 0 && fn.current(),
@@ -286,8 +311,10 @@ export function Stepper({ value, onChange, label, step = 1, placeholder = '0' })
         aria-label={label}
         value={value}
         placeholder={placeholder}
+        enterKeyHint="done"
         onFocus={(e) => e.currentTarget.select()}
         onInput={(e) => onChange(cleanNum(e.currentTarget.value))}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
       />
       <button type="button" class="step-btn" aria-label="Більше" {...plus}>
         <Icon name="plus" />
@@ -346,7 +373,16 @@ export function useTween(target, ms = 450) {
       if (k < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    // браузер може не давати кадрів (вкладка у фоні, режим економії) — число однаково має стати точним
+    const done = setTimeout(() => {
+      cancelAnimationFrame(raf);
+      from.current = target;
+      setV(target);
+    }, ms + 200);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(done);
+    };
   }, [target]);
   return v;
 }

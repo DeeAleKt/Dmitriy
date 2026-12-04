@@ -38,7 +38,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { store } from '../util.js';
+import { store, today } from '../util.js';
 import { fromSnapshot } from './cloud.js';
 
 // Режим емулятора — лише для розробки й автотестів: http://localhost:…/?emu
@@ -180,7 +180,7 @@ export function watchProfile(user, cb) {
   return unsub;
 }
 
-const dayKey = () => new Date().toISOString().slice(0, 10);
+const dayKey = today; // місцева дата: за UTC до 2–3-ї ночі ще «вчора»
 
 export async function setName(user, name) {
   const n = name.trim();

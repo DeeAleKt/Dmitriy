@@ -733,6 +733,69 @@ input::placeholder {
   font-size: 12.5px;
 }
 
+/* дві зміни — перемикач одним дотиком; праворуч — час роботи (відкриває фактичні вхід і вихід) */
+.shift-pick {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.sp-seg {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow);
+}
+.sp-seg button {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 4px;
+  border-radius: 16px;
+  line-height: 1.2;
+  color: var(--muted);
+  transition: background 0.2s, color 0.2s, transform 0.12s;
+}
+.sp-seg button:active {
+  transform: scale(0.96);
+}
+.sp-seg b {
+  font-size: 14.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.sp-seg small {
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sp-seg button.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.sp-work {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow);
+  text-align: right;
+}
+.sp-work:active {
+  background: var(--surface-2);
+}
+
 /* ---------- Додати: виріб, простій, інша робота ---------- */
 .adds {
   display: flex;
@@ -1033,11 +1096,6 @@ input::placeholder {
   font-size: 12.5px;
   font-weight: 750;
   font-variant-numeric: tabular-nums;
-}
-.p-hint {
-  align-self: flex-start;
-  margin: -4px 0 -4px;
-  font-size: 13px;
 }
 .pitem-top {
   display: flex;
@@ -3907,6 +3965,8 @@ input::placeholder {
   --pastel: linear-gradient(90deg, #ffc2d6, #ffe1b3, #fff3b0, #c7f5d3, #c4dcff, #e2ccff);
   /* веселка для тексту й кнопок з білим текстом — темніша, щоб читалась на світлому */
   --rainbow-ink: linear-gradient(90deg, #e11d48, #ea580c 20%, #ca8a04 40%, #16a34a 60%, #2563eb 80%, #9333ea);
+  /* заливка кнопок з білим текстом — насичена в обох темах */
+  --rainbow-fill: linear-gradient(90deg, #e11d48, #ea580c 20%, #ca8a04 40%, #16a34a 60%, #2563eb 80%, #9333ea);
   --rainbow-ring: conic-gradient(from 0deg, #ff4d6d, #ff9f1c, #ffd60a, #2ec27e, #3a86ff, #a855f7, #ff4d6d);
   --flag: linear-gradient(180deg, #e40303 0 16.67%, #ff8c00 0 33.33%, #ffed00 0 50%, #008026 0 66.67%, #004dff 0 83.33%, #750787 0);
   --blob: 0.17;
@@ -4006,36 +4066,55 @@ input::placeholder {
 }
 
 /* картка результату: веселкова рамка, що повільно пливе, і неонове сяйво */
+/* Рамку й тло малюють псевдоелементи: веселкова стрічка під карткою пливе трансформацією на власному
+   шарі, тож сама картка (веселка, єдиноріг, текст) не перемальовується щокадру — це берегло батарею
+   і плавність на слабких телефонах. */
 :root[data-pride] .result {
-  border: 2px solid transparent;
-  border-width: 3px;
-  background:
-    radial-gradient(110% 120% at 0% 0%, color-mix(in srgb, var(--lv) 26%, transparent), transparent 62%) padding-box,
-    radial-gradient(60% 70% at 100% 0%, rgba(58, 134, 255, 0.22), transparent 70%) padding-box,
-    radial-gradient(60% 60% at 100% 100%, rgba(255, 214, 10, 0.12), transparent 70%) padding-box,
-    radial-gradient(55% 60% at 0% 100%, rgba(46, 194, 126, 0.16), transparent 70%) padding-box,
-    linear-gradient(160deg, var(--p-1), var(--p-2)) padding-box,
-    var(--rainbow-loop) border-box;
-  background-size: auto, auto, auto, auto, auto, 200% 100%;
-  animation: pride-flow 10s linear infinite;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 0;
+  padding: 11px 19px 18px; /* +3 px замість рамки */
+  background: none;
   box-shadow: 0 20px 40px -22px rgba(168, 85, 247, 0.75), 0 10px 26px -18px rgba(255, 77, 109, 0.6);
 }
-@keyframes pride-flow {
-  from {
-    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0% 0;
-  }
+:root[data-pride] .result::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 200%;
+  background: var(--rainbow-loop);
+  animation: pride-drift 10s linear infinite;
+  will-change: transform;
+}
+:root[data-pride] .result::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 3px;
+  border-radius: 23px;
+  background:
+    radial-gradient(110% 120% at 0% 0%, color-mix(in srgb, var(--lv) 26%, transparent), transparent 62%),
+    radial-gradient(60% 70% at 100% 0%, rgba(58, 134, 255, 0.22), transparent 70%),
+    radial-gradient(60% 60% at 100% 100%, rgba(255, 214, 10, 0.12), transparent 70%),
+    radial-gradient(55% 60% at 0% 100%, rgba(46, 194, 126, 0.16), transparent 70%),
+    linear-gradient(160deg, var(--p-1), var(--p-2));
+}
+@keyframes pride-drift {
   to {
-    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 100% 0;
+    transform: translateX(-50%);
   }
 }
 :root[data-pride] .r-num,
 :root[data-pride] .r-num:disabled,
 :root[data-pride] .r-mini b {
-  background: linear-gradient(90deg, #ffb3c6, #ffd6a5, #fdffb6, #caffbf, #9bf6ff, #e0c3fc, #ffb3c6, #ffd6a5, #fdffb6, #caffbf, #9bf6ff, #e0c3fc, #ffb3c6) 0 0 / 200% 100%;
+  background: linear-gradient(90deg, #ffb3c6, #ffd6a5 22%, #fdffb6 42%, #caffbf 60%, #9bf6ff 78%, #e0c3fc);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: pride-slide 8s linear infinite;
 }
 :root[data-pride] .r-num {
   font-size: clamp(36px, 11vw, 46px);
@@ -4058,18 +4137,8 @@ input::placeholder {
 :root[data-pride] .r-mini > i,
 :root[data-pride] .mbar-fill,
 :root[data-pride] .sum-bar i {
-  background: var(--rainbow-loop);
-  background-size: 200% 100%;
-  animation: pride-slide 5s linear infinite;
+  background: var(--rainbow);
   box-shadow: 0 0 16px rgba(255, 105, 180, 0.55);
-}
-@keyframes pride-slide {
-  from {
-    background-position: 0% 0;
-  }
-  to {
-    background-position: 100% 0;
-  }
 }
 :root[data-pride] .r-mini {
   background: color-mix(in srgb, var(--p-2) 88%, transparent);
@@ -4105,7 +4174,7 @@ input::placeholder {
   box-shadow: 0 8px 18px -12px #a855f7;
 }
 :root[data-pride] .btn.primary {
-  background: linear-gradient(90deg, #e11d48, #ea580c 20%, #ca8a04 40%, #16a34a 60%, #2563eb 80%, #9333ea);
+  background: var(--rainbow-fill);
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   box-shadow: 0 10px 22px -12px rgba(168, 85, 247, 0.9);
@@ -4158,13 +4227,18 @@ input::placeholder {
 
 /* ---------- Ще більше веселки ---------- */
 /* веселкові рамки на всіх картках, рядку зміни, виробах і даті */
-:root[data-pride] :is(.card, .shift-row, .pitem, .date-pill, .tile) {
+:root[data-pride] :is(.card, .shift-row, .pitem, .date-pill, .tile, .sp-seg, .sp-work) {
   border: 2px solid transparent;
   background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--rainbow) border-box;
   box-shadow: 0 12px 26px -20px rgba(168, 85, 247, 0.55);
 }
-:root[data-pride] .shift-row:active {
+:root[data-pride] :is(.shift-row, .sp-work):active {
   background: linear-gradient(var(--surface-2), var(--surface-2)) padding-box, var(--rainbow) border-box;
+}
+:root[data-pride] .sp-seg button.on {
+  background: var(--rainbow-fill);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 :root[data-pride] .banner {
   border: 2px solid transparent;
@@ -4202,7 +4276,7 @@ input::placeholder {
 }
 :root[data-pride] .stepper .step-btn:last-child {
   border-color: transparent;
-  background: var(--rainbow-ink);
+  background: var(--rainbow-fill);
   color: #fff;
 }
 :root[data-pride] .seg button {
@@ -4213,7 +4287,7 @@ input::placeholder {
 }
 :root[data-pride] :is(.mchip.on, .rchip.on, .qchip:active) {
   border-color: transparent;
-  background: var(--rainbow-ink);
+  background: var(--rainbow-fill);
   color: #fff;
 }
 /* рядки історії — по черзі кольорами прапора */
@@ -4238,20 +4312,18 @@ input::placeholder {
 
 /* ---------- Прайд-шкала: веселка-дуга з єдинорогом (Rainbow.jsx) ---------- */
 .result.with-rg {
-  position: relative;
   gap: 6px;
-  padding-top: 8px;
 }
 .r-corner {
   position: absolute;
-  top: 12px;
+  top: 15px;
   z-index: 2;
 }
 .r-corner.l {
-  left: 12px;
+  left: 15px;
 }
 .r-corner.r {
-  right: 12px;
+  right: 15px;
 }
 .result.with-rg .r-status {
   justify-content: center;
@@ -4273,16 +4345,14 @@ input::placeholder {
 .rg-track {
   opacity: 0.2;
 }
-.rg-fill {
-  filter: drop-shadow(0 0 2.5px rgba(255, 255, 255, 0.35));
-}
 .rg-cloud {
   fill: #ffffff;
-  filter: drop-shadow(0 3px 5px rgba(10, 5, 30, 0.35));
+}
+.rg-cloud-sh {
+  fill: rgba(10, 5, 30, 0.32);
 }
 .rg-star {
   fill: #ffffff;
-  filter: drop-shadow(0 0 4px #ff6fd8);
   transform-box: fill-box;
   transform-origin: center;
   animation: rg-twinkle 1.6s ease-in-out infinite;
@@ -4347,6 +4417,37 @@ input::placeholder {
 }
 .rg.go .uni-sparks path:nth-child(3) {
   animation-delay: 0.8s;
+}
+/* торкнулись єдинорога — один стрибок з іскрами */
+.uni-hit {
+  fill: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.rg.boop-1 .uni-bob {
+  animation: uni-hop-1 0.7s cubic-bezier(0.3, 0.7, 0.4, 1) 1;
+}
+.rg.boop-2 .uni-bob {
+  animation: uni-hop-2 0.7s cubic-bezier(0.3, 0.7, 0.4, 1) 1;
+}
+.rg:is(.boop-1, .boop-2) .uni-sparks path {
+  animation: rg-twinkle 0.7s ease-in-out 1;
+}
+@keyframes uni-hop-1 {
+  40% {
+    transform: translateY(-11px) rotate(-7deg);
+  }
+  60% {
+    transform: translateY(-11px) rotate(5deg);
+  }
+}
+@keyframes uni-hop-2 {
+  40% {
+    transform: translateY(-11px) rotate(-7deg);
+  }
+  60% {
+    transform: translateY(-11px) rotate(5deg);
+  }
 }
 /* норму виконано — стрибає від радості */
 .rg.over .uni-bob {
@@ -4421,4 +4522,97 @@ input::placeholder {
   .main {
     padding-top: 6px;
   }
+}
+
+/* ---------- Нагороди (Awards.jsx) ---------- */
+.aw-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 6px;
+}
+.aw {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 0;
+}
+.aw-ico {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 25px;
+  line-height: 1;
+  background: var(--surface-2);
+  border: 2px solid var(--line);
+  filter: grayscale(1);
+  opacity: 0.5;
+  transition: transform 0.15s;
+}
+.aw.done .aw-ico {
+  filter: none;
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--good) 55%, transparent);
+  background: var(--good-soft);
+}
+.aw.on .aw-ico {
+  transform: scale(1.08);
+  border-color: var(--accent);
+}
+.aw:active .aw-ico {
+  transform: scale(0.94);
+}
+.aw-title {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--muted);
+}
+.aw.done .aw-title {
+  color: var(--text);
+}
+.aw-bar {
+  width: 34px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.aw-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.aw-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.aw-note em {
+  font-style: normal;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.aw-note em.ok {
+  color: var(--good);
+  font-weight: 700;
+}
+.toast-emoji {
+  font-size: 18px;
+  line-height: 1;
+}
+:root[data-pride] .aw.done .aw-ico {
+  border-color: transparent;
+  background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--rainbow-ring) border-box;
+}
+:root[data-pride] .aw-bar i {
+  background: var(--rainbow);
 }

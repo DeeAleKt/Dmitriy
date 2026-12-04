@@ -167,6 +167,33 @@ export function App({ backend }) {
     };
   }, []);
 
+  // Застосунок лишили відкритим на ніч: коли до нього повертаються наступного дня, показуємо сьогодні —
+  // інакше сьогоднішні цифри внесли б у вчорашній день. Учорашній при цьому дописується сам.
+  // Поки людина саме вносить дані (перехід через північ), день під нею не міняємо.
+  useEffect(() => {
+    let was = today();
+    let lastTouch = 0;
+    const roll = () => {
+      const t = today();
+      if (t === was) return;
+      const prev = was;
+      was = t;
+      if (latest.current.draft.date === prev) switchDate(t);
+    };
+    const onVis = () => document.visibilityState === 'visible' && roll();
+    const onTouch = () => (lastTouch = Date.now());
+    const tick = setInterval(() => Date.now() - lastTouch > 30 * 60000 && roll(), 60000);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pointerdown', onTouch, { passive: true });
+    window.addEventListener('keydown', onTouch, { passive: true });
+    return () => {
+      clearInterval(tick);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pointerdown', onTouch);
+      window.removeEventListener('keydown', onTouch);
+    };
+  }, []);
+
   // ---------- Підключення до акаунта ----------
 
   /** Якщо чернетку не чіпали, а день змінився в акаунті (інший пристрій) — показати свіжий. */
@@ -178,7 +205,7 @@ export function App({ backend }) {
     const rec = toRecord(d, st.base);
     const clean = before ? sameRecord(rec, before) : isBlank(d);
     if (!clean) return;
-    if (after && !sameRecord(rec, after)) setDraftState(draftFromRecord(after));
+    if (after && !sameRecord(rec, after)) setDraftState(draftFromRecord(after, d));
     else if (!after && before) setDraftState(newDraft(d.date, st, nextDays)); // день видалили — показати порожній
   }
 

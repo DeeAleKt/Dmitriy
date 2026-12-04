@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { addDays, fmt, fmtHM, fmtMin, fmtTime, fromISO, pad, plural, store, today } from '../util.js';
+import { useAwardToasts } from './Awards.jsx';
 import { useApp, useNow } from './ctx.js';
 import { backup, BACKUP_KEY } from './files.js';
 import { buzz, confetti, PRIDE_COLORS } from './fx.js';
@@ -91,7 +92,8 @@ function statusOf(res, goal, base) {
   if (!res.hasInput) {
     // норму вписали, а кількості ще немає — одразу скільки штук треба на всю зміну
     if (g.pieces == null) return { icon: 'box', text: 'Скільки зроблено?' };
-    return { icon: 'target', text: `Для ${goal}% треба ${g.single.approx ? '≈' : ''}${wholePieces(g.pieces)} шт за зміну` };
+    const need = `${g.single.approx ? '≈' : ''}${wholePieces(g.pieces)} шт`;
+    return { icon: 'target', text: goal === 100 ? `Норма на зміну — ${need}` : `Мета ${goal}% — ${need} за зміну` };
   }
   if (res.error === 'other') return { icon: 'info', text: 'Інших робіт більше, ніж робочого часу' };
   const word = goal === 100 ? 'норми' : `мети ${goal}%`;
@@ -163,7 +165,15 @@ export function Today() {
     return () => io.disconnect();
   }, []);
 
+  useAwardToasts(days, goal, settings.celebrate, pride);
+
   const patch = (p) => setDraft((d) => ({ ...d, ...p }));
+  // зміну чи час обрала людина — калькулятор більше не підставляє зміну за годинником
+  const patchShift = (p) => patch({ ...p, auto: false });
+  const pickShift = (s) => {
+    buzz(8);
+    patchShift({ shiftName: s.name, start: s.start, end: s.end, brk: s.brk });
+  };
   const setProduct = (key, p) => setDraft((d) => ({ ...d, products: d.products.map((x) => (x.key === key ? { ...x, ...p } : x)) }));
   const focusQty = (key) => setTimeout(() => document.querySelector(`[data-pkey="${key}"] .step-input`)?.focus(), 80);
 
@@ -205,6 +215,9 @@ export function Today() {
     if (!ok) return;
     setDraft((d) => ({ ...d, products: d.products.map((p) => ({ ...p, qty: '' })), downtime: [], others: [] }));
   }
+
+  // «Мої вироби»: лише ті, яких ще немає в сьогоднішньому списку
+  const quick = settings.products.filter((sp) => !draft.products.some((p) => p.name.trim() === sp.name && num(p.norm) === sp.norm));
 
   const removeTime = (field, key) => setDraft((d) => ({ ...d, [field]: d[field].filter((x) => x.key !== key) }));
   const checkOdd = () =>
@@ -258,7 +271,7 @@ export function Today() {
       />
       <MiniBar show={mini} res={res} goal={goal} lv={lv} status={status} approx={approx} />
 
-      <ShiftRow draft={draft} res={res} settings={settings} onOpen={() => setSheet({ type: 'shift' })} />
+      <ShiftRow draft={draft} res={res} settings={settings} onPick={pickShift} onOpen={() => setSheet({ type: 'shift' })} />
 
       <div class="plist">
         {draft.products.map((p, i) => (
@@ -301,11 +314,11 @@ export function Today() {
         </button>
       </div>
 
-      {settings.products.length > 0 && (
+      {quick.length > 0 && (
         <div class="quick">
           <span class="quick-label">Мої вироби</span>
           <div class="quick-row">
-            {settings.products.map((sp) => (
+            {quick.map((sp) => (
               <button class="qchip" key={sp.id} onClick={() => addProduct(sp)}>
                 <span>{sp.name || 'Без назви'}</span>
                 <em>
@@ -365,7 +378,7 @@ export function Today() {
         <MonthGoalSheet month={draft.date.slice(0, 7)} days={days} settings={settings} setSettings={setSettings} todayISO={today()} onClose={() => setSheet(null)} />
       )}
       {sheet?.type === 'sync' && <SyncSheet sync={sync} settings={settings} days={days} signIn={signIn} onClose={() => setSheet(null)} />}
-      {sheet?.type === 'shift' && <ShiftSheet draft={draft} res={res} settings={settings} isToday={isToday} now={now} onApply={patch} onClose={() => setSheet(null)} />}
+      {sheet?.type === 'shift' && <ShiftSheet draft={draft} res={res} settings={settings} isToday={isToday} now={now} onApply={patchShift} onClose={() => setSheet(null)} />}
       {sheet?.type === 'product' && (
         <ProductSheet
           item={draft.products.find((p) => p.key === sheet.key)}
@@ -532,9 +545,47 @@ function MiniBar({ show, res, goal, lv, status, approx }) {
 const nowHM = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 /** Один рядок: фактичні вхід–вихід і перерва; відхилення від графіка — позначкою. */
-function ShiftRow({ draft, res, settings, onOpen }) {
+function ShiftRow({ draft, res, settings, onPick, onOpen }) {
   const preset = settings.shifts.find((s) => s.name === draft.shiftName);
   const diff = preset && res.workMin > 0 ? res.workMin - (shiftLength(preset.start, preset.end) - preset.brk) : 0;
+  const work = (
+    <>
+      <b>{res.workMin > 0 ? fmtMin(res.workMin) : '—'}</b>
+      <small>
+        роботи
+        {Math.abs(diff) >= 1 && (
+          <em class={diff < 0 ? 'less' : 'more'}>
+            {' · '}
+            {diff < 0 ? '−' : '+'}
+            {fmtMin(Math.abs(diff))}
+          </em>
+        )}
+      </small>
+    </>
+  );
+  // Дві зміни — перемикач одним дотиком; дотик по обраній (чи по часу роботи) відкриває фактичні вхід і вихід
+  if (settings.shifts.length === 2 && preset)
+    return (
+      <div class="shift-pick">
+        <div class="sp-seg" role="radiogroup" aria-label="Зміна">
+          {settings.shifts.map((s) => {
+            const on = s === preset;
+            return (
+              <button key={s.id} role="radio" aria-checked={on} class={on ? 'on' : ''} onClick={() => (on ? onOpen() : onPick(s))}>
+                <b>{s.name}</b>
+                <small>
+                  {fmtTime(on ? draft.start : s.start)}–{fmtTime(on ? draft.end : s.end)}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+        <button class="sp-work" onClick={onOpen} aria-label="Вхід, вихід і перерва">
+          <span class="sr-work">{work}</span>
+          <Icon name="right" size={16} class="faint" />
+        </button>
+      </div>
+    );
   return (
     <button class="shift-row" onClick={onOpen} aria-label="Зміна: вхід, вихід і перерва">
       <span class="head-ico">
@@ -548,19 +599,7 @@ function ShiftRow({ draft, res, settings, onOpen }) {
           {settings.shifts.length > 1 && draft.shiftName ? `${draft.shiftName} · ` : ''}перерва {fmtMin(num(draft.brk))}
         </small>
       </span>
-      <span class="sr-work">
-        <b>{res.workMin > 0 ? fmtMin(res.workMin) : '—'}</b>
-        <small>
-          роботи
-          {Math.abs(diff) >= 1 && (
-            <em class={diff < 0 ? 'less' : 'more'}>
-              {' · '}
-              {diff < 0 ? '−' : '+'}
-              {fmtMin(Math.abs(diff))}
-            </em>
-          )}
-        </small>
-      </span>
+      <span class="sr-work">{work}</span>
       <Icon name="right" size={16} class="faint" />
     </button>
   );
@@ -802,7 +841,6 @@ function ProductItem({ p, idx, line, res, base, goal, onChange, onRemove, onPick
   const share = res.valid && multi && norm > 0 && line?.minutes > 0 ? (line.minutes / res.avail) * 100 : null;
   // одразу після норми видно, скільки штук треба на всю зміну — сірим у порожньому «Зроблено»
   const target = norm > 0 ? piecesToGoal(res, line, goal, base) : null;
-  const focusNorm = () => setTimeout(() => document.querySelector(`[data-pkey="${p.key}"] .numbox input`)?.focus(), 30);
   return (
     <div class="pitem" data-pkey={p.key}>
       <div class="pitem-top">
@@ -831,8 +869,11 @@ function ProductItem({ p, idx, line, res, base, goal, onChange, onRemove, onPick
               value={p.norm}
               placeholder="—"
               aria-label={`Норма за ${fmtMin(base)}, шт`}
+              enterKeyHint="next"
               onFocus={(e) => e.currentTarget.select()}
               onInput={(e) => onChange({ norm: cleanNum(e.currentTarget.value) })}
+              // «Далі» на клавіатурі — одразу до кількості
+              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.closest('.pitem')?.querySelector('.step-input')?.focus()}
             />
             <em>шт</em>
           </span>
@@ -847,17 +888,6 @@ function ProductItem({ p, idx, line, res, base, goal, onChange, onRemove, onPick
           />
         </div>
       </div>
-      {!norm && !p.approx && (
-        <button
-          class="link small p-hint"
-          onClick={() => {
-            onChange({ approx: true });
-            focusNorm();
-          }}
-        >
-          Норми ще немає?
-        </button>
-      )}
       {p.approx && (
         <div class="approx-note">
           <span>{norm > 0 ? 'Норма приблизна — відсоток орієнтовний' : 'Приблизна норма — потім уточните'}</span>

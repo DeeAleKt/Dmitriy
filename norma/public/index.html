@@ -42,13 +42,44 @@
     </style>
   </head>
   <body>
-    <div id="app"></div>
+    <!-- заставка видна одразу, поки вантажиться код; застосунок замінює її собою -->
+    <div id="app"><div class="auth splash" aria-busy="true">__ICON__</div></div>
     <noscript>Увімкніть JavaScript, щоб користуватися калькулятором.</noscript>
     <script src="config.js?v=__VERSION__"></script>
     <script type="module" src="app.js?v=__VERSION__"></script>
     <script>
-      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1'))
-        navigator.serviceWorker.register('sw.js').catch(function () {});
+      // Копія застосунку на телефоні (sw.js) і її оновлення
+      (function () {
+        var sw = navigator.serviceWorker;
+        if (!sw || !(location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) return;
+        var had = !!sw.controller; // копія вже була → зміна воркера означає нову версію
+        var touched = false; // людина вже щось натискала чи вводила
+        var pending = false; // нова версія готова, чекає зручного моменту
+        var mark = function () {
+          touched = true;
+        };
+        addEventListener('pointerdown', mark, { capture: true, passive: true });
+        addEventListener('keydown', mark, { capture: true, passive: true });
+        sw.addEventListener('controllerchange', function () {
+          if (!had) return (had = true); // перше встановлення — перезавантажувати нічого
+          if (!touched) location.reload(); // щойно відкрили й нічого не чіпали — одразу нова версія
+          else pending = true; // посеред роботи сторінку не смикаємо
+        });
+        var reg = null;
+        var checked = Date.now();
+        sw.register('sw.js').then(function (r) {
+          reg = r;
+        }, function () {});
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState !== 'visible') return;
+          if (pending) return location.reload();
+          // застосунок тижнями не закривають — перевіряємо оновлення, коли до нього повертаються (не частіше, ніж раз на годину)
+          if (reg && Date.now() - checked > 3600000) {
+            checked = Date.now();
+            reg.update().catch(function () {});
+          }
+        });
+      })();
     </script>
   </body>
 </html>

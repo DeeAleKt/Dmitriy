@@ -1,5 +1,7 @@
 // Шкала прайд-режиму: пласка веселка-місток з хмарками на кінцях, по якій біжить єдиноріг — від лівої хмарки (0)
 // до правої (мета). Біла зірочка — де за графіком маєте бути зараз. Розрахунок той самий, це лише вигляд.
+import { useRef, useState } from 'preact/hooks';
+import { buzz } from './fx.js';
 import { pctText } from './model.js';
 import { useTween } from './ui.jsx';
 
@@ -51,8 +53,17 @@ export function RainbowGauge({ pct, goal, has, pace, approx, onHow, disabled }) 
   const over = has && pct >= goal - 0.05;
   const { p, tilt } = unicornAt(t);
   const star = pace?.state === 'live' ? at(Math.min(1, pace.frac), R + 9) : null;
+  // торкнулись єдинорога — підстрибує; два однакові класи по черзі, щоб кожен дотик починав стрибок заново
+  const [boop, setBoop] = useState(0);
+  const timer = useRef();
+  const poke = () => {
+    buzz(10);
+    clearTimeout(timer.current);
+    setBoop((n) => (n === 1 ? 2 : 1));
+    timer.current = setTimeout(() => setBoop(0), 800);
+  };
   return (
-    <div class={`rg ${has ? 'go' : 'idle'} ${over ? 'over' : ''}`}>
+    <div class={`rg ${has ? 'go' : 'idle'} ${over ? 'over' : ''} ${boop ? `boop-${boop}` : ''}`}>
       <svg viewBox="0 -40 320 144" aria-hidden="true">
         <defs>
           <linearGradient id="rg-horn" x1="0" y1="1" x2="1" y2="0">
@@ -73,6 +84,7 @@ export function RainbowGauge({ pct, goal, has, pace, approx, onHow, disabled }) 
         {star && <Star x={star[0]} y={star[1]} />}
         <g transform={`translate(${p[0].toFixed(2)} ${p[1].toFixed(2)}) rotate(${tilt.toFixed(1)}) scale(1.1)`}>
           <Unicorn />
+          <circle class="uni-hit" cx="2" cy="-18" r="24" onClick={poke} />
         </g>
       </svg>
       <button class="rg-num r-num" onClick={onHow} disabled={disabled} aria-label={`Виконання ${pctText(has ? pct : 0)}%. Як пораховано`}>
@@ -87,6 +99,7 @@ export function RainbowGauge({ pct, goal, has, pace, approx, onHow, disabled }) 
 function Cloud({ x }) {
   return (
     <g class="rg-cloud" transform={`translate(${x.toFixed(2)} ${FY + 3})`}>
+      <ellipse class="rg-cloud-sh" cx="0" cy="15" rx="25" ry="4.5" />
       <ellipse cx="0" cy="8" rx="29" ry="9" />
       <circle cx="-14" cy="3" r="11" />
       <circle cx="1" cy="-4" r="14" />

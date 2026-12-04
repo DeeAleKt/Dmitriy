@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import { addDays, fmt, fmtMin, fromISO, monthRange, plural, toISO, today } from '../util.js';
+import { Awards } from './Awards.jsx';
 import { useApp } from './ctx.js';
 import { exportExcel } from './files.js';
 import {
@@ -211,6 +212,7 @@ export function Stats() {
               </button>
             </>
           )}
+          <Awards days={days} goal={goal} />
         </>
       )}
     </div>

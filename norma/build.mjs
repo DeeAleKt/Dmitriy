@@ -33,15 +33,7 @@ const webOptions = {
 
 function copyShell(result) {
   if (result.errors.length) return;
-  const hash = createHash('sha256')
-    .update(readFileSync(join(out, 'app.js')))
-    .update(readFileSync(join(out, 'app.css')))
-    .digest('hex')
-    .slice(0, 10);
   mkdirSync(join(out, 'icons'), { recursive: true });
-  for (const f of ['index.html', 'sw.js']) {
-    writeFileSync(join(out, f), readFileSync(join(pub, f), 'utf8').replaceAll('__VERSION__', hash));
-  }
   copyFileSync(join(pub, 'manifest.webmanifest'), join(out, 'manifest.webmanifest'));
   for (const f of readdirSync(join(pub, 'icons'))) copyFileSync(join(pub, 'icons', f), join(out, 'icons', f));
   // шрифт заголовків і цифр (Unbounded, OFL) — лежить поруч, щоб працював і без інтернету
@@ -50,6 +42,18 @@ function copyShell(result) {
   // config.js власник заповнює прямо в docs/ — не перезаписуємо вже заповнений
   const cfg = join(out, 'config.js');
   if (!existsSync(cfg) || readFileSync(cfg, 'utf8').includes('ВСТАВТЕ_СЮДИ')) copyFileSync(join(pub, 'config.js'), cfg);
+  // Версія — від усього, що лежить у копії на телефоні (sw.js віддає її, не питаючи мережу):
+  // змінився будь-який із цих файлів — змінюється версія, і копія оновлюється.
+  const hash = createHash('sha256');
+  for (const f of [join(out, 'app.js'), join(out, 'app.css'), cfg, join(pub, 'index.html'), join(pub, 'sw.js'), join(pub, 'manifest.webmanifest'), join(pub, 'icons/icon.svg')])
+    hash.update(readFileSync(f));
+  for (const f of readdirSync(join(pub, 'fonts')).sort()) hash.update(readFileSync(join(pub, 'fonts', f)));
+  const version = hash.digest('hex').slice(0, 10);
+  // заставка в index.html — та сама іконка, вбудована, щоб показатись без жодного запиту
+  const icon = readFileSync(join(pub, 'icons/icon.svg'), 'utf8').replace('<svg ', '<svg class="logo" width="64" height="64" aria-hidden="true" ');
+  for (const f of ['index.html', 'sw.js']) {
+    writeFileSync(join(out, f), readFileSync(join(pub, f), 'utf8').replaceAll('__VERSION__', version).replaceAll('__ICON__', icon));
+  }
   // стара адреса окремого калькулятора веде на головну
   mkdirSync(join(out, 'calc'), { recursive: true });
   writeFileSync(
@@ -58,7 +62,7 @@ function copyShell(result) {
       '<script>location.replace("../" + location.search + location.hash)</script>\n<a href="../">Норма</a>\n',
   );
   writeFileSync(join(out, '.nojekyll'), '');
-  console.log(`  вебверсія: ../docs (версія ${hash})`);
+  console.log(`  вебверсія: ../docs (версія ${version})`);
 }
 
 // Сторінка для claude.ai: той самий калькулятор одним HTML-фрагментом, дані — в акаунті Claude.
