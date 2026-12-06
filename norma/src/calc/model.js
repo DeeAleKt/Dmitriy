@@ -10,16 +10,19 @@ import { addDays, fmt, fmtMin, fromISO, monthRange, pad, plural, toISO, weekRang
 
 export { parseNum as num, shiftLength, toMinutes };
 
-// З грудня 2026 знову дві зміни по 8 год з перервою 1 год → 7 год роботи, рівно стільки, на скільки
-// задано норму виробу (норма 22 шт → 22 шт на зміну).
-export const DEFAULT_SHIFTS = [
-  { id: 's1', name: '1 зміна', start: '06:30', end: '14:30', brk: 60 },
-  { id: 's2', name: '2 зміна', start: '14:30', end: '22:30', brk: 60 },
-];
+// З 6 грудня 2026 знову одна зміна 6:30–19:30, перерви 1 год 15 хв → 11 год 45 хв роботи.
+// Норма виробу, як і раніше, задана на 7 год (settings.base): норма 22 шт → 36,9 шт на зміну.
+export const DEFAULT_SHIFTS = [{ id: 's1', name: 'Основна зміна', start: '06:30', end: '19:30', brk: 75 }];
+
+// Графік роботи за замовчуванням — 1 через 1. Який із двох днів робочий, у кожної бригади свій: людина
+// зсуває його в налаштуваннях одним дотиком («Графік роботи»). Дата тут стала, а не «сьогодні»,
+// щоб на всіх пристроях і при кожному запуску виходило однаково.
+export const DEFAULT_CYCLE = { on: 1, off: 1, from: '2026-12-06' };
 
 // Версія налаштувань. Графік заводу мінявся: до 3-ї — чотири старі зміни, 3–5 — одна зміна 6:30–19:30
-// (перерва 1 год → 1 год 15 хв → 1 год 45 хв), з 6-ї — дві по 8 год. У старіших за поточну зміни замінює нова.
-export const SETTINGS_V = 6;
+// (перерва 1 год → 1 год 15 хв → 1 год 45 хв), 6 — дві по 8 год, з 7-ї — знову одна 6:30–19:30
+// (перерви 1 год 15 хв) і графік 1 через 1. У старіших за поточну зміни й графік роботи замінюють нові.
+export const SETTINGS_V = 7;
 
 export const DEFAULT_DOWN = [
   'Немає матеріалу',
@@ -52,7 +55,7 @@ export const DEFAULT_SETTINGS = {
   monthGoal: null, // загальна мета на місяць (null — як особиста мета)
   monthGoals: {}, // окрема мета на конкретний місяць: { 'РРРР-ММ': % }
   workdays: WORKDAYS,
-  cycle: null, // змінний графік замість днів тижня: { on, off, from } — 1/1, 2/2…; from — перший день робочого блоку
+  cycle: DEFAULT_CYCLE, // змінний графік: { on, off, from } — 1/1, 2/2…; from — перший день робочого блоку; null — за днями тижня
   shifts: DEFAULT_SHIFTS,
   products: [],
   downReasons: DEFAULT_DOWN,
@@ -89,8 +92,10 @@ export function normalizeSettings(s) {
   const workdays = Array.isArray(s?.workdays) ? [...new Set(s.workdays.map(Number).filter((x) => x >= 0 && x <= 6))].sort() : d.workdays;
   const span = (v) => Number.isInteger(v) && v >= 1 && v <= 7;
   const c = s?.cycle;
-  const cycle = c && span(c.on) && span(c.off) && /^\d{4}-\d{2}-\d{2}$/.test(c.from) ? { on: c.on, off: c.off, from: c.from } : null;
-  const oldShifts = !(parseNum(s?.v) >= SETTINGS_V);
+  const own = c && span(c.on) && span(c.off) && /^\d{4}-\d{2}-\d{2}$/.test(c.from) ? { on: c.on, off: c.off, from: c.from } : null;
+  const old = !(parseNum(s?.v) >= SETTINGS_V); // налаштування ще зі старого графіка заводу
+  // завод перейшов на 1 через 1: хто вже мав 1/1, лишається зі своїми днями, решті ставимо його
+  const cycle = old ? (own?.on === 1 && own.off === 1 ? own : d.cycle) : own;
   return {
     v: SETTINGS_V,
     base: base > 0 && base <= 1440 ? Math.round(base) : d.base,
@@ -99,7 +104,7 @@ export function normalizeSettings(s) {
     monthGoals,
     workdays: workdays.length ? workdays : d.workdays,
     cycle,
-    shifts: Array.isArray(s?.shifts) && !oldShifts
+    shifts: Array.isArray(s?.shifts) && !old
       ? s.shifts
           .filter((x) => x && shiftLength(x.start, x.end) > 0)
           .map((x) => ({ id: x.id || newKey(), name: String(x.name || '').trim() || 'Зміна', start: x.start, end: x.end, brk: pos(x.brk) }))

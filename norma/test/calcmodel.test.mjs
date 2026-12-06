@@ -22,6 +22,11 @@ import {
 } from '../src/calc/model.js';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
+// дві зміни по 8 год (графік грудня 2026 до повернення однієї зміни) — вибір зміни за годинником працює і для своїх змін
+const TWO = [
+  { id: 's1', name: '1 зміна', start: '06:30', end: '14:30', brk: 60 },
+  { id: 's2', name: '2 зміна', start: '14:30', end: '22:30', brk: 60 },
+];
 const day = (patch = {}) => ({
   date: '2026-10-30',
   start: '06:30',
@@ -163,43 +168,53 @@ test('періоди і зсув', () => {
 });
 
 test('налаштування: значення за замовчуванням і захист від сміття', () => {
-  const s = normalizeSettings({ v: 6, goal: 'abc', base: -5, shifts: [{ name: 'X', start: '08:00', end: '08:00' }], products: [{ name: 'A', norm: 0 }, { name: 'B', norm: '12,5' }] });
+  const s = normalizeSettings({ v: 7, goal: 'abc', base: -5, shifts: [{ name: 'X', start: '08:00', end: '08:00' }], products: [{ name: 'A', norm: 0 }, { name: 'B', norm: '12,5' }] });
   assert.equal(s.goal, 100);
   assert.equal(s.base, 420);
   assert.equal(s.shifts.length, 0);
   assert.deepEqual(s.products.map((p) => [p.name, p.norm]), [['B', 12.5]]);
   const def = normalizeSettings(null);
-  assert.deepEqual(def.shifts.map((x) => `${x.name} ${x.start}–${x.end} ${x.brk}`), ['1 зміна 06:30–14:30 60', '2 зміна 14:30–22:30 60']);
+  assert.deepEqual(def.shifts.map((x) => `${x.name} ${x.start}–${x.end} ${x.brk}`), ['Основна зміна 06:30–19:30 75']);
+  assert.deepEqual(def.cycle, { on: 1, off: 1, from: '2026-12-06' }); // графік 1 через 1
 });
 
-test('налаштування: старий графік замінюють дві зміни по 8 год, нові зміни лишаються як є', () => {
-  // усі попередні версії: чотири старі зміни (2), одна 6:30–19:30 з перервою 1 год / 1:15 / 1:45 (3–5)
+test('налаштування: старий графік замінює одна зміна 6:30–19:30 і 1 через 1, нові налаштування лишаються як є', () => {
+  // усі попередні версії: чотири старі зміни (2), одна 6:30–19:30 з перервою 1 год / 1:15 / 1:45 (3–5), дві по 8 год (6)
   const one = (brk) => [{ id: 's1', name: 'Основна зміна', start: '06:30', end: '19:30', brk }];
-  for (const [v, shifts] of [[2, [{ id: 's4', name: 'Середня', start: '08:00', end: '17:00', brk: 60 }]], [3, one(60)], [4, one(75)], [5, one(105)]]) {
+  for (const [v, shifts] of [[2, [{ id: 's4', name: 'Середня', start: '08:00', end: '17:00', brk: 60 }]], [3, one(60)], [4, one(75)], [5, one(105)], [6, TWO]]) {
     const s = normalizeSettings({ v, shifts, products: [{ name: 'B', norm: 35 }] });
-    assert.equal(s.v, 6);
-    assert.deepEqual(s.shifts.map((x) => `${x.start}–${x.end} ${x.brk}`), ['06:30–14:30 60', '14:30–22:30 60'], `v${v}`);
+    assert.equal(s.v, 7);
+    assert.deepEqual(s.shifts.map((x) => `${x.name} ${x.start}–${x.end} ${x.brk}`), ['Основна зміна 06:30–19:30 75'], `v${v}`);
+    assert.deepEqual(s.cycle, { on: 1, off: 1, from: '2026-12-06' }, `v${v}`); // було «дні тижня»
     assert.equal(s.products.length, 1); // решта налаштувань — на місці
   }
-  // уже нова версія: свої зміни (наприклад, додана нічна) не чіпаємо
+  // графік роботи зі старих налаштувань: 2/2 стає 1/1, а хто вже мав 1/1 — лишається зі своїми днями
+  assert.deepEqual(normalizeSettings({ v: 6, cycle: { on: 2, off: 2, from: '2026-11-07' } }).cycle, { on: 1, off: 1, from: '2026-12-06' });
+  assert.deepEqual(normalizeSettings({ v: 6, cycle: { on: 1, off: 1, from: '2026-11-07' } }).cycle, { on: 1, off: 1, from: '2026-11-07' });
+  // уже нова версія: свої зміни (наприклад, додана нічна) і свій графік не чіпаємо
   const s = normalizeSettings({});
   const mine = [...s.shifts, { id: 'n', name: 'Нічна', start: '22:30', end: '06:30', brk: 60 }];
-  assert.equal(normalizeSettings({ ...s, shifts: mine }).shifts.length, 3);
-  // 8 год − 1 год перерви = 7 год — рівно стільки, на скільки задано норму: норма 22 → 22 шт на зміну
-  for (const x of s.shifts) {
-    const c = computeDay({ start: x.start, end: x.end, brk: x.brk, products: [{ norm: 22, qty: 22 }] }, 420);
-    assert.equal(c.workMin, 420);
-    close(c.lines[0].dayNorm, 22);
-    close(c.pct, 100);
-  }
-  // старі дні лишаються зі своїм часом: 13 год − 1 год 45 хв = 11 год 15 хв; норма 22, зроблено 50 → 141,4 %
+  assert.equal(normalizeSettings({ ...s, shifts: mine }).shifts.length, 2);
+  assert.equal(normalizeSettings({ ...s, cycle: null }).cycle, null); // обрав «дні тижня»
+  assert.deepEqual(normalizeSettings({ ...s, cycle: { on: 2, off: 2, from: '2026-12-07' } }).cycle, { on: 2, off: 2, from: '2026-12-07' });
+  // 13 год − 1 год 15 хв = 11 год 45 хв; норму задано на 7 год: норма 22 → 36,9 шт на зміну, для 100 % треба 37
+  const x = s.shifts[0];
+  const c = computeDay({ start: x.start, end: x.end, brk: x.brk, products: [{ norm: 22, qty: 50 }] }, 420);
+  assert.equal(c.workMin, 705);
+  close(c.lines[0].dayNorm, (22 * 705) / 420);
+  assert.equal(wholePieces(c.lines[0].dayNorm), 37);
+  close(c.pct, (50 / ((22 * 705) / 420)) * 100); // 135,4 %
+  // старі дні лишаються зі своїм часом: 8 год − 1 год = 7 год → норма 22 = 22 шт; 13 год − 1 год 45 хв → 141,4 %
+  const eight = computeDay({ start: '06:30', end: '14:30', brk: 60, products: [{ norm: 22, qty: 22 }] }, 420);
+  assert.equal(eight.workMin, 420);
+  close(eight.pct, 100);
   const old = computeDay({ start: '06:30', end: '19:30', brk: 105, products: [{ norm: 22, qty: 50 }] }, 420);
   assert.equal(old.workMin, 675);
   close(old.pct, (50 / ((22 * 675) / 420)) * 100);
 });
 
 test('зміна для нового дня: сьогодні — за годинником, інакше як у попередній день', () => {
-  const S = normalizeSettings({}).shifts;
+  const S = TWO;
   const at = (h, m, prevName) => pickShift(S, { now: new Date(2026, 11, 4, h, m), prevName }).name;
   assert.equal(at(5, 45), '1 зміна'); // за годину до початку
   assert.equal(at(10, 0), '1 зміна');
@@ -217,7 +232,10 @@ test('зміна для нового дня: сьогодні — за годи�
   // минула дата (без годинника)
   assert.equal(pickShift(S, { prevName: '2 зміна' }).name, '2 зміна');
   assert.equal(pickShift(S, { prevName: 'Основна зміна' }).name, '1 зміна'); // такої зміни вже немає
-  assert.equal(pickShift([], {}).name, '1 зміна');
+  assert.equal(pickShift([], {}).name, 'Основна зміна'); // порожній список — зміна за замовчуванням
+  // графік за замовчуванням — одна зміна: вона за будь-якої години
+  const def = normalizeSettings({}).shifts;
+  for (const h of [3, 9, 15, 21]) assert.equal(pickShift(def, { now: new Date(2026, 11, 6, h, 0), prevName: '2 зміна' }).name, 'Основна зміна');
   // одна зміна в налаштуваннях — завжди вона; зміна через північ теж за годинником
   const night = { id: 'n', name: 'Нічна', start: '22:30', end: '06:30', brk: 60 };
   assert.equal(pickShift([S[0]], { now: new Date(2026, 11, 4, 20, 0) }).name, '1 зміна');
@@ -458,16 +476,16 @@ test('стан місяця: календарний місяць, нестача
 
 test('змінний графік 1/1 і 2/2: робочі дні від першого дня блоку, у будь-який бік', () => {
   const week = ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11'];
-  const one = workdayTest(normalizeSettings({ cycle: { on: 1, off: 1, from: '2026-11-06' } }));
+  const one = workdayTest(normalizeSettings({ v: 7, cycle: { on: 1, off: 1, from: '2026-11-06' } }));
   assert.deepEqual(week.map(one), [true, false, true, false, true, false]);
   assert.equal(one('2026-11-05'), false); // і до дати відліку
-  const two = workdayTest(normalizeSettings({ cycle: { on: 2, off: 2, from: '2026-11-07' } }));
+  const two = workdayTest(normalizeSettings({ v: 7, cycle: { on: 2, off: 2, from: '2026-11-07' } }));
   assert.deepEqual(week.map(two), [false, true, true, false, false, true]);
   // по той бік переходу на зимовий час (25.10): 22–23.10 робочі, 24–25.10 вихідні
   assert.deepEqual(['2026-10-22', '2026-10-23', '2026-10-24', '2026-10-25'].map(two), [true, true, false, false]);
   // без графіка — дні тижня; зіпсований графік відкидається
   assert.equal(workdayTest(normalizeSettings({}))('2026-11-07'), false); // субота
-  assert.equal(normalizeSettings({ cycle: { on: 0, off: 1, from: '2026-11-06' } }).cycle, null);
+  assert.equal(normalizeSettings({ v: 7, cycle: { on: 0, off: 1, from: '2026-11-06' } }).cycle, null);
   // решта листопада з 24-го при 1/1 від 6.11: 24 (уже записаний — не рахується), 26, 28, 30
   const days = { '2026-11-24': rec('2026-11-24', 35) };
   assert.equal(monthStatus(days, '2026-11', '2026-11-24', 100, one).rest, 3);
@@ -476,7 +494,14 @@ test('змінний графік 1/1 і 2/2: робочі дні від пер�
 
 test('новий день: вироби з попереднього, зміна — за годинником чи як учора, час — за графіком', async () => {
   const { newDraft } = await import('../src/calc/store.js');
-  const settings = normalizeSettings({});
+  // графік за замовчуванням: одна зміна, хоч би яка була вчора і котра б не була година
+  const base = normalizeSettings({});
+  for (const h of [5, 9, 20]) {
+    const x = newDraft('2026-12-06', base, { '2026-12-05': { ...rec('2026-12-05', 30), shiftName: '2 зміна', start: '14:30', end: '22:30', brk: 60 } }, new Date(2026, 11, 6, h, 0));
+    assert.deepEqual([x.shiftName, x.start, x.end, x.brk, x.auto], ['Основна зміна', '06:30', '19:30', 75, true]);
+  }
+  // далі — дві зміни (свої в налаштуваннях)
+  const settings = { ...base, shifts: TWO };
   const prev = { ...rec('2026-10-29', 30), shiftName: '2 зміна', start: '14:40', end: '22:15', brk: 60 };
   // минула дата: зміна як у попередній день, але вхід і вихід — за графіком, а не фактичні вчорашні
   const d = newDraft('2026-10-30', settings, { '2026-10-29': prev }, new Date(2026, 11, 4, 9, 0));
